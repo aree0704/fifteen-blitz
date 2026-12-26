@@ -1,0 +1,45 @@
+"""Render dense byte tables into single-line text for the baseline."""
+from pathlib import Path
+from binascii import b2a_base64
+from zlib import compress
+import sys
+
+def dense(name):
+    return (Path('.work')/(name if '.' in name else name+'.dense')).read_bytes()
+
+def render(names):
+    data = b''.join(map(dense,names))
+    return b2a_base64(compress(data,9))
+
+def quartets(name):
+    raw = dense(name)
+    values = raw.translate(bytes(min(i,3) for i in range(256)))
+    n = len(values)//4
+    planes = [int.from_bytes(values[i:i+n],'little') for i in range(0,len(values),n)]
+    packed = sum(x<<(2*i) for i,x in enumerate(planes)).to_bytes(n,'little')
+    for j in range(4):
+        unpack = bytes(i>>(2*j)&3 for i in range(256))
+        assert packed.translate(unpack)==values[n*j:n*j+n]
+    return b2a_base64(compress(packed,9))
+
+def triple(names):
+    fields = list(map(dense,names))
+    assert len(fields)==3 and all(max(field)<6 for field in fields)
+    packed = bytes(x + 6*y + 36*z for x,y,z in zip(*fields,strict=True))
+    encoded = b2a_base64(compress(packed,9))
+    for j,field in enumerate(fields):
+        lut = bytes(i//(6**j)%6 for i in range(256))
+        assert packed.translate(lut)==field
+    return encoded
+
+if __name__=='__main__':
+    names = sys.argv[2:]
+    if names[0]=='triples':
+        data = triple(names[1:4])+triple(names[4:])
+    elif names[0]=='quartets':
+        data = b''.join(quartets(name) for name in names[1:])
+    elif names[0].endswith('.delta'):
+        data = b''.join(render([name]) for name in names)
+    else:
+        data = render(names)
+    Path(sys.argv[1]).write_bytes(data)
