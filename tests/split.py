@@ -33,7 +33,9 @@ if sys.argv[1]=='child':
     else:
         t1=t2=t3=t4=t0
     t5=clock()
-    print(t0,t1-t0+imports,t2-t1-imports,t4-t3,t3-t2+t5-t4,t5)
+    print(t0,t1-t0+imports,t2-t1-imports,t4-t3,t3-t2+t5-t4,t5,flush=True)
+    if program!='empty' and '_exit' in code.co_names:
+        os._exit(0)
     sys.exit()
 
 from pathlib import Path

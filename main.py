@@ -1,109 +1,98 @@
-"""Optimal 15-puzzle distances by additive pattern search."""
-import os
+"""Optimal 15-puzzle distances with a bucketed search on four pattern bounds."""
 import gc
+import os
 from binascii import a2b_base64
 from zlib import decompress
 
-directory = os.path.dirname(__file__)
-# Search nodes are acyclic and released by reference counts.
 gc.disable()
-# Each byte encodes three Manhattan excesses at identical slot indices.
-digits = [bytes(i // place % 6 for i in range(256)) for place in (1, 6, 36)]
-with open(directory + '/patterns.txt', 'rb') as stream:
-    A, B, F, C, D, E = (packed.translate(digit)
-                         for line in stream
-                         for packed in (decompress(a2b_base64(line)),)
-                         for digit in digits)
+# The two packed arrays hold groups A,B,F and C,D,E respectively.
+# Read each base-six digit on demand instead of expanding six arrays.
+low, mid, high = [bytes(i // p % 6 for i in range(256)) for p in (1, 6, 36)]
+with open(os.path.dirname(__file__) + '/patterns.txt', 'rb') as stream:
+    # Encoded line lengths including the LF, printed by lab/pack.py.
+    P = decompress(a2b_base64(stream.read(284645)), bufsize=1048576)
+    Q = decompress(a2b_base64(stream.read(213737)), bufsize=1048576)
 
-# Hex digits name home cells, starting at zero. Each run of five positions
-# becomes a 20-bit index. The high, middle and low indices use separate tables.
-transpose = [i % 4 * 4 + i // 4 for i in range(16)]
+flip = [i % 4 * 4 + i // 4 for i in range(16)]
 first = '0125637abe489cd'
 second = '01234589cd67abe'
-offsets = [(56 - 4 * first.index(format(i, 'x')),
-            56 - 4 * second.index(format(i, 'x'))) for i in range(15)]
+sx = [56 - 4 * first.index(format(i, 'x')) for i in range(15)]
+su = [56 - 4 * second.index(format(i, 'x')) for i in range(15)]
 
 
 def distance(i, j):
     return abs(i // 4 - j // 4) + abs(i % 4 - j % 4)
 
 
-def coordinates(t, p):
-    a, c = offsets[t - 1]
-    b, d = offsets[transpose[t - 1]]
-    q = transpose[p]
-    return p << a, q << b, p << c, q << d
-
-
-def changes(blank, source):
-    # Transposition swaps bit pairs, so it distributes over XOR.
-    return [None] + [
-        (int(distance(t - 1, blank) > distance(t - 1, source)),
-         *coordinates(t, blank ^ source),
-         (t << (4 * blank)) ^ (t << (4 * source))) for t in range(1, 16)]
+def words(i, p):
+    # The first ordering is also the 60-bit duplicate check. Pack the
+    # remaining three orderings together above the 64-bit board.
+    j = flip[i]
+    q = flip[p]
+    return p << sx[i], q << (184 + sx[j]) | p << (124 + su[i]) | q << (64 + su[j])
 
 
 steps = []
-# An edge is 16 * current blank + previous blank. Start with both equal.
 for z in range(16):
-    edges = [(16 * p + z, 4 * p, changes(z, p))
-             for p in range(16) if distance(z, p) == 1]
+    row = []
+    for p in range(16):
+        if distance(p, z) == 1:
+            # Transposition swaps two bit pairs, so it distributes over XOR.
+            changes = [None]
+            for i in range(15):
+                dx, dy = words(i, p ^ z)
+                up = int(distance(i, z) > distance(i, p))
+                dy |= ((i + 1) << (4 * z)) | ((i + 1) << (4 * p))
+                changes.append((up, dx, dy))
+            row.append((16 * p + z, 4 * p, changes))
     for previous in range(16):
-        steps.append([edge for edge in edges if edge[0] // 16 != previous])
+        steps.append([edge for edge in row if edge[0] // 16 != previous])
 
 
-def solve(tiles):
-    x = y = u = v = manhattan = state = 0
+def solve(tiles, P=P, Q=Q, low=low, mid=mid, high=high):
+    x = y = bound = slack = 0
     for p, t in enumerate(tiles):
         if t:
-            state |= t << (4 * p)
-            a, b, c, d = coordinates(t, p)
-            x |= a
-            y |= b
-            u |= c
-            v |= d
-            manhattan += distance(p, t - 1)
-    start = tiles.index(0)
-    moves = steps
+            bound += distance(t - 1, p)
+            dx, dy = words(t - 1, p)
+            x |= dx
+            y |= dy | t << (4 * p)
+    queue = [(x, y, 17 * tiles.index(0), 0, 0)]
+    current = []
     seen = {}
-    slack = max(A[x >> 40] + B[x >> 20 & 1048575] + C[x & 1048575],
-                A[y >> 40] + B[y >> 20 & 1048575] + C[y & 1048575],
-                D[u >> 40] + E[u >> 20 & 1048575] + F[u & 1048575],
-                D[v >> 40] + E[v >> 20 & 1048575] + F[v & 1048575])
-    bound = manhattan + 2 * slack
-    queue = [(state, 17 * start, x, y, u, v, 0, 0)]
+    moves = steps
     while True:
-        buckets = [[] for _ in range(bound + 1)]
-        unseen = bound + 1
-        while queue:
+        limit = bound + 1
+        waiting = [[] for _ in range(limit)]
+        while queue or current:
+            if not queue:
+                # Reuse the deepest pending bucket as the expansion stack.
+                queue = current.pop()
+                continue
             node = queue.pop()
-            state, edge, x, y, u, v, depth, spent = node
-            # One step away from home costs two units of path length
-            # relative to Manhattan. Both sides below use pairs of steps.
+            x, y, edge, depth, spent = node
+            # Excess and slack are both measured in pairs of moves.
             left = slack - spent
-            if (A[x >> 40] + B[x >> 20 & 1048575] + C[x & 1048575] > left or
-                A[y >> 40] + B[y >> 20 & 1048575] + C[y & 1048575] > left or
-                D[u >> 40] + E[u >> 20 & 1048575] + F[u & 1048575] > left or
-                D[v >> 40] + E[v >> 20 & 1048575] + F[v & 1048575] > left):
-                buckets[depth].append(node)
+            if (low[P[x >> 40]] + mid[P[x >> 20 & 1048575]] + low[Q[x & 1048575]] > left or
+                low[P[y >> 224]] + mid[P[y >> 204 & 1048575]] + low[Q[y >> 184 & 1048575]] > left or
+                mid[Q[y >> 164 & 1048575]] + high[Q[y >> 144 & 1048575]] + high[P[y >> 124 & 1048575]] > left or
+                mid[Q[y >> 104 & 1048575]] + high[Q[y >> 84 & 1048575]] + high[P[y >> 64 & 1048575]] > left):
+                waiting[depth].append(node)
                 continue
-            if seen.get(x, unseen) <= depth:
+            # The numbered tile positions in x determine the blank as well.
+            if seen.get(x, limit) <= depth:
                 continue
-            if depth == bound:
+            # Manhattan at most one implies solved or a single forced slide.
+            if depth >= bound - 1:
                 return bound
-            # Record the best arrival depth, independent of the current round.
             seen[x] = depth
             depth += 1
-            for next_edge, shift, delta in moves[edge]:
-                up, dx, dy, du, dv, ds = delta[state >> shift & 15]
-                queue.append((state ^ ds, next_edge, x ^ dx, y ^ dy, u ^ du,
-                              v ^ dv, depth, spent + up))
-        bound += 2
+            for next_edge, shift, changes in moves[edge]:
+                up, dx, dy = changes[y >> shift & 15]
+                queue.append((x ^ dx, y ^ dy, next_edge, depth, spent + up))
         slack += 1
-        # The deepest waiting nodes go on the stack last and run first.
-        for bucket in buckets:
-            queue.extend(bucket)
-            bucket.clear()
+        bound += 2
+        current = waiting
 
 
 if __name__ == '__main__':
@@ -111,7 +100,8 @@ if __name__ == '__main__':
     output = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
     name, = os.listdir(folder)
     with open(folder + '/' + name, 'rb') as source:
-        numbers = list(map(int, source.read().split()))
+        values = list(map(int, source.read().split()))
     with open(output + '/' + name[:-3] + '.out', 'w') as target:
-        for offset in range(0, len(numbers), 16):
-            print(solve(numbers[offset:offset + 16]), file=target)
+        for i in range(0, len(values), 16):
+            print(solve(values[i:i + 16]), file=target)
+    os._exit(0)

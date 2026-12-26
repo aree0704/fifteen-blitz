@@ -49,6 +49,23 @@ int main(int argc,char**argv) {
         write(prefix+".dense",p.lower);
         write(prefix+".compact",compact);
         write(prefix+".delta",delta);
+        // Worst single-slide changes over distinct positions. The blank can
+        // be any unoccupied neighbor, including a different component.
+        int maxChange=0,maxExcess=0,maxBudget=0;
+        for(int x=0;x<p.n;x++) if(p.lower[x]!=255) {
+            for(int shift=0;shift<4*p.k;shift+=4) {
+                int cell=(x>>shift)&15;
+                for(int q:p.adj[cell]) {
+                    int y=x^((q^cell)<<shift);
+                    if(p.lower[y]==255) continue;
+                    int increase=int(p.lower[y])-p.lower[x];
+                    maxChange=max(maxChange,increase);
+                    maxExcess=max(maxExcess,int(delta[y])-delta[x]);
+                    maxBudget=max(maxBudget,(increase+1)/2);
+                }
+            }
+        }
+        cout<<"max slide, excess, budget "<<maxChange<<" "<<maxExcess<<" "<<maxBudget<<" ";
         cout<<name<<" size "<<compact.size()<<" verified "<<spots<<" extra";
         for(int c:histogram) if(c) cout<<" "<<c;
         cout<<endl;

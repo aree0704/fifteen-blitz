@@ -152,3 +152,102 @@ The reserved set contained zero duplicates or transposes of any training or publ
 1. Try different tile permutations inside each packed column to align common residuals. Measure total decode CPU and search locality.
 2. Evaluate a compact blank correction only for columns in which the blank is trapped most often, with each correction proved by the full graph.
 3. Construct a finite-state filter for equal-length routes around a square. Keep a canonical shortest label for each local permutation and verify that replacing rejected labels always shortens the path or decreases its lexicographic rank.
+
+# Revision 2
+
+The reference for this section is the entered V1 at e2a155b, including its own copy of patterns.txt. Earlier sections compare V1 against the original local yardstick. The same 498,382-byte text file was rebuilt and compared byte for byte. Exhaustive slide checks established the following maxima for the six patterns, in A through F order.
+
+| Quantity | A | B | C | D | E | F |
+|---|---:|---:|---:|---:|---:|---:|
+| Increase in projected pattern cost | 7 | 7 | 5 | 5 | 5 | 7 |
+| Increase in stored excess | 3 | 3 | 3 | 3 | 3 | 3 |
+| Loss of budget including one move | 4 | 4 | 3 | 3 | 3 | 4 |
+
+The check moves each tile of each valid pattern into every adjacent free cell. Leaving out the blank can produce large jumps. A carried upper estimate plus three can discharge an excess test, but cannot reject a state. Cost updates and the skip test were both slower. The original order of the four tests took 7,325,990 readings on 600 training boards, the minimum over all 24 orders. In isolation the four bounds rejected 814903, 802560, 810430 and 791932 positions, with overlap.
+
+## Paired experiments
+
+All CPU columns below give milliseconds summed over the seven public files after subtracting the null process. Each row is a separate pairing. Plain CPU used wait4 pinned to CPU 3. Sandbox CPU used the supplied gm.py with runsc systrap and no network. Both alternate order. The machine was shared and the one-minute load average varied from below 2 to over 11 on six CPUs. Compare across columns within each row. Faults are gross plain minor faults on ex1 and p5. Short screens were used to decide what to test longer.
+
+| Experiment | Plain V1 / test | Sandbox V1 / test | Sandbox sweeps | Faults ex1 / p5 | Result |
+|---|---:|---:|---:|---:|---|
+| Immediate exit | 912 / 862 | 1569 / 1422 | 9 | 3613 / 5835 | Keep after closing file |
+| Inflate into 1 MiB plus one | 787 / 765 | 1656 / 1588 | 9 | 3650 / 5789 | Excess capacity costs pages |
+| Two packed arrays, plus one | 816 / 811 | 1758 / 1613 | 9 | 2368 / 4508 | Prefer exact size |
+| Two packed arrays, exact size | 691 / 662 | 1633 / 1587 | 9 | 1898 / 4551 | Keep packed with smaller nodes |
+| One 256-code palette | 719 / 686 | 1713 / 1650 | 9 | 1664 / 4127 | Lost 20,914 excess units |
+| Pair, no intermediate check | 712 / 776 | 1924 / 2276 | 5 | 3735 / 6544 | Too many grandchildren |
+| Pair, one check | 764 / 796 | 1538 / 1758 | 5 | 3733 / 5977 | Still expensive |
+| Pair, two checks | 820 / 814 | 1962 / 1914 | 5 | 3733 / 5743 | Small uncertain difference |
+| Pair, four checks | 768 / 760 | 1800 / 1956 | 5 | 3733 / 5509 | Extra work |
+| Batch 8 | 755 / 782 | 2195 / 2050 | 4 | 3430 / 5788 | Mixed results |
+| Batch 16 | 830 / 863 | 1925 / 2093 | 4 | 3430 / 5803 | Drop |
+| Batch 32 | 862 / 900 | 1943 / 2150 | 4 | 3430 / 5816 | Drop |
+| Batch 64 | 909 / 980 | 1733 / 2005 | 4 | 3430 / 5816 | Drop |
+| Batch 128 | 867 / 1048 | 1750 / 2388 | 4 | 3430 / 5817 | Drop |
+| Batch 256 | 847 / 1235 | 1698 / 2217 | 4 | 3430 / 5818 | Drop |
+| Correct four carried sums | 916 / 1298 | 1170 / 1588 | 5 | 4772 / 7309 | Larger nodes and move metadata |
+| Skip using safe upper bound | 623 / 783 | 1642 / 2126 | 5 | 4773 / 7309 | Few skips, also paid metadata setup in this screen |
+| Single 304-bit word, expanded digits | 989 / 848 | 2105 / 2001 | 11 | 3283 / 5159 | Smaller queue |
+| Single word with packed digits | 945 / 822 | 2010 / 1622 | 13 | 1740 / 3770 | First candidate, only 8.5% gain in quieter repeat |
+| Expand only first three digits | 850 / 767 | 1281 / 1198 | 17 | 2555 / 4654 | Drop |
+| Split 120 and 184 bits | 802 / 717 | 1839 / 1544 | 21 | 1786 / 3967 | Subsequent 41 sweeps measured 12.25% |
+| Read known byte counts | 904 / 814 | 1798 / 1467 | 13 | 1716 / 3761 | Keep |
+| Reuse buckets as stacks | 871 / 780 | 1923 / 1540 | 31 | 1727 / 3776 | Keep |
+| Split 60 and 244 bits | 531 / 490 | 645 / 540 | 31 | 1726 / 3680 | Keep |
+
+A three-word layout lost 588 to 579 ms in the direct sandbox comparison. Moving the five byte arrays into local arguments saved a further 2.89 ± 1.52 ms per file over 41 sandbox sweeps. The last four screens gave no reliable improvement. Binding the dictionary lookup early cost 518 versus 515 ms. Traversing buckets with reversed took 517 versus 517. Adding the successor edge to each tile record took 535 versus 533. Testing negative slack separately took 551 versus 552. These direct comparisons were 11 sweeps each.
+
+The four revision experiment files replace historical choose.py, compact.py, encoding.py and frontier.py in lab to stay within twelve files. Their earlier versions are available at e2a155b. Run the experiments from the root with the same flags and input directories as the solver. MODE values exit, sized, packed, exact and palette select lab/pages.py variants. The palette requires `"$PY" lab/pack.py .work/palette.txt palette 01256.delta 37abe.delta 489cd.delta 01234.delta 589cd.delta 67abe.delta`. CHECKS selects the number of intermediate tests in lab/pairs.py, CHUNK selects the batch size in lab/chunks.py, and UPDATE selects delta, skip or rank in lab/updates.py. Rank reads the output of tests/corpus.py on standard input. The other experiment files read the unmodified shipped tables.
+
+## Revision 2 final results
+
+After fixing the program, the new independent seed 8268513 produced 360 distinct boards, 32 at distances 55–60. There were no exact repeats of earlier public, training or reserved cases. One was a transpose of a training case. We retained the preselected sample intact. The final program passed all original 18,978 cases plus those 360 new cases twice, with byte-identical output and no oracle differences. The new verification run had a peak plain wall time of 0.4111 s. The earlier 120/184-bit prototype once took 0.746 s on a crowded machine. The ten heaviest training files by expansion count were repeated nine times in a paired test of that prototype, reaching 0.319 s.
+
+All final comparisons use e2a155b with its own table and the same Python. Measurements are net CPU ms per file. The intervals are 95% Student intervals over entire sweeps, including the subtraction of a neighboring empty process. The paired column measures V1 minus V2 in the same sweep. It is the relevant interval when host speeds change. The reserved data was used only for final evaluation.
+
+| Environment and cases | Sweeps | V1 | V2 | Paired saving | Peak V2 wall ms |
+|---|---:|---:|---:|---:|---:|
+| Plain public | 31 | 109.630 ± 5.898 | 92.843 ± 3.331 | 16.787 ± 3.169 | 324.79 |
+| Plain practice | 31 | 133.546 ± 7.214 | 118.548 ± 4.048 | 14.998 ± 4.172 | 253.33 |
+| Plain new reserved | 11 | 90.232 ± 5.557 | 76.866 ± 3.407 | 13.366 ± 2.897 | 250.79 |
+| Plain old reserved | 11 | 92.172 ± 4.005 | 79.098 ± 2.934 | 13.074 ± 2.028 | 217.42 |
+| Plain training | 11 | 99.428 ± 10.994 | 84.564 ± 8.194 | 14.863 ± 2.830 | 436.02 |
+| gVisor public | 61 | 142.763 ± 4.276 | 108.337 ± 3.494 | 34.426 ± 3.100 | 567.43 |
+| gVisor new reserved | 11 | 122.697 ± 4.712 | 91.212 ± 2.755 | 31.485 ± 3.145 | 370.09 |
+| gVisor old reserved | 11 | 121.364 ± 3.823 | 94.364 ± 5.844 | 27.000 ± 3.511 | 475.38 |
+| gVisor training | 5 | 156.680 ± 84.625 | 120.144 ± 61.212 | 36.536 ± 24.640 | 788.07 |
+
+tests/heat.py measures the child CPU clock inside runsc, alternating order and checking both programs' output against each other and the oracle. The public CPU saving was 24.1%, and the new reserved saving 25.7%. The supplied gm.py separately measured 1,451 versus 1,124 ms over the seven public files, a 22.5% reduction across 41 sweeps. Both comfortably pass the local 12% criterion. Neither establishes any time or placing on the remote graders. The 0.5 s local wall guard held for the final plain runs but was exceeded in some sandbox runs. No final measured case reached the official 1.92 s cap.
+
+The nine paired plain sweeps next to gm.py measured 871.3 vs 753.2 ms total public CPU, including 119.0 vs 78.1 ms of gross system CPU. Gross minor page faults for V1 in public order were 3565, 3571, 4206, 4518, 4272, 4387, 5789. V2 used 1731, 1736, 2224, 2526, 2221, 2300, 3601. The empty process incurred 835–836. To repeat, run `taskset -c 3 "$PY" tests/faults.py 9 .work/v1/main.py main.py`.
+
+### Revision 2 attribution
+
+A separate 21-sweep run of tests/split.py on the seven public files measured the following gross CPU components in milliseconds. Its wrapper flushes the probe report and mirrors the immediate exit of V2. The last column includes every phase. Use the uninstrumented results for comparisons with the contest.
+
+| Program | Start | Compile and imports | Tables and setup | Search | I/O | Exit | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| V1 | 16.329 | 3.838 | 17.805 | 99.009 | 0.536 | 8.480 | 145.998 |
+| V2 | 16.446 | 3.788 | 8.948 | 95.289 | 0.526 | 1.479 | 126.476 |
+| Null probe | 16.266 | 0 | 0 | 0 | 0.007 | 4.559 | 20.832 |
+
+In-process medians with tests/profile.py measured 25,299 expansions per public file at 3,801 ns each for V2 and 25,309 at 4,272 ns each for V1. The new reserved files averaged 22,150 at 3,738 ns each and 22,162 at 3,684 ns each, respectively. The main benefit is reduced memory traffic, setup and shutdown. The final forced slide saves one expansion per nontrivial puzzle.
+
+The following public profile gives expansions / nanoseconds per expansion using eleven solves per board. A dash marks no expansion. Running `"$PY" tests/profile.py main.py 5 finalset 30` prints the new reserved per-board breakdown.
+
+| Board | ex1 | ex2 | p1 | p2 | p3 | p4 | p5 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 8/3512 | 0/— | 3121/3348 | 45/2244 | 773/3837 | 866/4340 | 400/3098 |
+| 2 | | 0/— | 3538/3394 | 3136/3549 | 207/2864 | 359/3220 | 3072/3390 |
+| 3 | | 2/7750 | 505/3107 | 1551/3329 | 555/3213 | 1272/3363 | 209/2533 |
+| 4 | | 5/4280 | 6071/3183 | 10932/3921 | 155/2730 | 5147/4187 | 1087/3298 |
+| 5 | | 7/3557 | 5344/3707 | 1320/3626 | 8180/3555 | 3541/3848 | 2332/4002 |
+| 6 | | 12/3217 | 474/3002 | 2793/3550 | 1123/3819 | 440/3018 | 858/3258 |
+| 7 | | 12/3133 | 6849/4102 | 744/3488 | 4543/3797 | 2175/3352 | 2485/3331 |
+| 8 | | 50/2990 | 1798/4011 | 811/3535 | 1189/3583 | 758/3144 | 630/3145 |
+| 9 | | 17/2729 | 1195/3337 | 1329/3346 | 3342/3862 | 2923/3619 | 77/2338 |
+| 10 | | 20/2610 | 2076/3358 | 5580/3802 | 1270/3582 | 9758/3931 | 6053/4181 |
+| 11 | | 41/3027 | | 264/2676 | 1571/3388 | 1066/3863 | 6648/4120 |
+| 12 | | 71/2727 | | 7509/3715 | 3666/3376 | 2745/3581 | 22311/4529 |
+| 13 | | | | 384/3502 | | | 5693/3566 |
